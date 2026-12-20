@@ -30,8 +30,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.random.Random
 
 // コード定義（6弦〜1弦のフレット位置。-1はミュートで鳴らさない）
@@ -96,7 +99,6 @@ fun GuitarScreen(onPluckString: (Int, Int) -> Unit) {
     var selectedChord by remember { mutableStateOf(CHORDS[1]) } // 初期コード: C
     var highlightedIndex by remember { mutableIntStateOf(-1) }
 
-    // スワイプ中にコードを切り替えても最新状態を即時反映させる
     val currentChord by rememberUpdatedState(selectedChord)
 
     Row(
@@ -121,7 +123,6 @@ fun GuitarScreen(onPluckString: (Int, Int) -> Unit) {
                 modifier = Modifier.padding(bottom = 2.dp)
             )
 
-            // 2列 × 4行でコードボタンを配置
             CHORDS.chunked(2).forEach { rowChords ->
                 Row(
                     modifier = Modifier
@@ -252,6 +253,12 @@ class GuitarSoundEngine(context: Context) {
     // 標準チューニングの周波数 (Hz): E2, A2, D3, G3, B3, E4
     private val frequencies = doubleArrayOf(82.41, 110.00, 146.83, 196.00, 246.94, 329.63)
 
+    // 弦ごとの減衰率（低音弦ほど長く響く）
+    private val decays = doubleArrayOf(0.9978, 0.9974, 0.9970, 0.9965, 0.9958, 0.9950)
+
+    // 弦ごとの明るさ（小さいほどナイロン弦らしく丸い音になる）
+    private val brightness = doubleArrayOf(0.55, 0.52, 0.48, 0.44, 0.40, 0.36)
+
     init {
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
@@ -264,9 +271,16 @@ class GuitarSoundEngine(context: Context) {
             .build()
 
         frequencies.forEachIndexed { index, freq ->
-            val wavFile = File(context.cacheDir, "string_$index.wav")
+            // 新バージョン用にファイル名を v2 に変更して再生成させる
+            val wavFile = File(context.cacheDir, "string_v2_$index.wav")
             if (!wavFile.exists()) {
-                generatePluckedStringWav(wavFile, freq)
+                generateClassicalGuitarWav(
+                    file = wavFile,
+                    freq = freq,
+                    decay = decays[index],
+                    bright = brightness[index],
+                    seed = index + 100
+                )
             }
             soundIds[index] = soundPool.load(wavFile.absolutePath, 1)
         }
@@ -277,7 +291,6 @@ class GuitarSoundEngine(context: Context) {
         val soundId = soundIds[index]
         if (soundId == 0) return
 
-        // フレット数に応じて再生速度（ピッチ）を計算（半音1つにつき 2^(1/12) 倍）
         val rate = 2.0.pow(fret / 12.0).toFloat().coerceIn(0.5f, 2.0f)
 
         if (activeStreams[index] != 0) {
@@ -290,24 +303,105 @@ class GuitarSoundEngine(context: Context) {
         soundPool.release()
     }
 
-    private fun generatePluckedStringWav(file: File, freq: Double) {
+    // 改良版 Karplus-Strong（分数遅延＋指弾きコムフィルタ＋木製ボディ共鳴）
+    private fun generateClassicalGuitarWav(
+        file: File,
+        freq: Double,
+        decay: Double,
+        bright: Double,
+        seed: Int
+    ) {
         val sampleRate = 44100
-        val durationSec = 2.0
+        val durationSec = 3.0
         val totalSamples = (sampleRate * durationSec).toInt()
-        val period = (sampleRate / freq).toInt().coerceAtLeast(2)
 
-        val ringBuffer = DoubleArray(period) { Random.nextDouble(-1.0, 1.0) }
-        val pcmData = ShortArray(totalSamples)
-        var ptr = 0
+        // 1. 分数遅延用の正確な周期計算（音程ズレを防ぐ）
+        val exactPeriod = sampleRate / freq - 0.5
+        val delayLen = exactPeriod.toInt().coerceAtLeast(2)
+        val frac = exactPeriod - delayLen
+
+        val rng = Random(seed)
+        val rawNoise = DoubleArray(delayLen + 1) { rng.nextDouble(-1.0, 1.0) }
+
+        // 2. 指弾きの柔らかい立ち上がり（初期ノイズを2回ローパスで丸める）
+        val smoothNoise = DoubleArray(rawNoise.size)
+        var lpState = 0.0
+        for (pass in 0 until 2) {
+            val src = if (pass == 0) rawNoise else smoothNoise.copyOf()
+            lpState = 0.0
+            for (i in src.indices) {
+                lpState = lpState + bright * (src[i] - lpState)
+                smoothNoise[i] = lpState
+            }
+        }
+
+        // 3. ピッキング位置（弦の約1/5の位置で弾いた倍音特性をコムフィルタで再現）
+        val pluckOffset = (delayLen * 0.21).toInt().coerceAtLeast(1)
+        val ringBuffer = DoubleArray(delayLen + 1)
+        for (i in ringBuffer.indices) {
+            val delayed = if (i >= pluckOffset) smoothNoise[i - pluckOffset] else 0.0
+            ringBuffer[i] = smoothNoise[i] - 0.72 * delayed
+        }
+
+        // 直流成分（DCオフセット）を除去
+        val mean = ringBuffer.average()
+        for (i in ringBuffer.indices) ringBuffer[i] -= mean
+
+        // 4. 弦の振動をシミュレート
+        val rawOut = DoubleArray(totalSamples)
+        val bufSize = ringBuffer.size
+        var writePtr = 0
+        var prevSample = 0.0
 
         for (i in 0 until totalSamples) {
-            val current = ringBuffer[ptr]
-            val next = ringBuffer[(ptr + 1) % period]
-            ringBuffer[ptr] = 0.994 * 0.5 * (current + next)
-            ptr = (ptr + 1) % period
+            val readIdx0 = (writePtr - delayLen + bufSize) % bufSize
+            val readIdx1 = (readIdx0 - 1 + bufSize) % bufSize
 
-            val sample = (current * 28000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            pcmData[i] = sample.toShort()
+            // 線形補間で正確な音程を作る
+            val delayedSample = ringBuffer[readIdx0] * (1.0 - frac) + ringBuffer[readIdx1] * frac
+
+            // ナイロン弦らしい減衰付きローパスフィルタ
+            val filtered = decay * (0.5 * delayedSample + 0.5 * prevSample)
+            prevSample = delayedSample
+
+            ringBuffer[writePtr] = filtered
+            rawOut[i] = filtered
+            writePtr = (writePtr + 1) % bufSize
+        }
+
+        // 5. クラシックギターの木製ボディ共鳴（空気共鳴 105Hz ＋ トップ板共鳴 220Hz）
+        val bodyAir = BiquadBandPass(sampleRate.toDouble(), 105.0, 2.8)
+        val bodyTop = BiquadBandPass(sampleRate.toDouble(), 220.0, 3.2)
+
+        val finalFloat = DoubleArray(totalSamples)
+        var maxPeak = 0.0001
+        val attackSamples = (sampleRate * 0.002).toInt() // 2msの極短フェードインでクリック音防止
+        val releaseStart = (totalSamples * 0.85).toInt()
+
+        for (i in 0 until totalSamples) {
+            val s = rawOut[i]
+            val body = bodyAir.process(s) * 0.42 + bodyTop.process(s) * 0.30
+            var mixed = s * 0.78 + body
+
+            // アタック＆末尾フェードアウト
+            if (i < attackSamples) {
+                mixed *= i.toDouble() / attackSamples
+            } else if (i > releaseStart) {
+                val fade = (totalSamples - i).toDouble() / (totalSamples - releaseStart)
+                mixed *= fade
+            }
+
+            finalFloat[i] = mixed
+            val absVal = abs(mixed)
+            if (absVal > maxPeak) maxPeak = absVal
+        }
+
+        // 6. 音量を適正レベルにノーマライズして16bit PCMへ変換
+        val gain = 27000.0 / maxPeak
+        val pcmData = ShortArray(totalSamples) { i ->
+            (finalFloat[i] * gain).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
 
         writeWavFile(file, pcmData, sampleRate)
@@ -337,5 +431,38 @@ class GuitarSoundEngine(context: Context) {
             pcm.forEach { body.putShort(it) }
             out.write(body.array())
         }
+    }
+}
+
+// 木製ボディの共鳴を再現する簡易バンドパスフィルタ
+private class BiquadBandPass(sampleRate: Double, centerFreq: Double, q: Double) {
+    private val b0: Double
+    private val b1: Double = 0.0
+    private val b2: Double
+    private val a1: Double
+    private val a2: Double
+
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    init {
+        val omega = 2.0 * PI * centerFreq / sampleRate
+        val alpha = sin(omega) / (2.0 * q)
+        val a0 = 1.0 + alpha
+        b0 = alpha / a0
+        b2 = -alpha / a0
+        a1 = (-2.0 * cos(omega)) / a0
+        a2 = (1.0 - alpha) / a0
+    }
+
+    fun process(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y
     }
 }
