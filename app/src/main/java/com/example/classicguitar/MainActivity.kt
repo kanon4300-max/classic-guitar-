@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import kotlinx.coroutines.delay
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -52,11 +51,6 @@ data class SongPart(
     val title: String,
     val chords: List<GuitarChord>
 )
-
-enum class AutoStyle(val label: String) {
-    ARPEGGIO("アルペジオ"),
-    STRUM("ストローク")
-}
 
 // コード辞書（オープン弦を活かした響きの良いボイシング）
 val CHORD_LIB = mapOf(
@@ -126,8 +120,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             GuitarScreen(
-                onPluckString = { index, fret, volume ->
-                    guitarEngine.playString(index, fret, volume)
+                onPluckString = { index, fret ->
+                    guitarEngine.playString(index, fret)
                 }
             )
         }
@@ -155,118 +149,31 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
+fun GuitarScreen(onPluckString: (Int, Int) -> Unit) {
     val stringWidths = listOf(10f, 8.5f, 7f, 5.5f, 4.5f, 3.5f)
     var selectedPartIndex by remember { mutableIntStateOf(0) } // 初期: イントロ
     var selectedStepIndex by remember { mutableIntStateOf(0) }
     var highlightedIndex by remember { mutableIntStateOf(-1) }
-
-    // オート演奏用の状態
-    var isAutoPlaying by remember { mutableStateOf(false) }
-    var autoStyle by remember { mutableStateOf(AutoStyle.ARPEGGIO) }
-    var bpm by remember { mutableIntStateOf(92) }
 
     val currentPart = SONG_PARTS[selectedPartIndex]
     val safeStepIndex = selectedStepIndex.coerceIn(0, currentPart.chords.lastIndex)
     val selectedChord = currentPart.chords[safeStepIndex]
 
     val currentChord by rememberUpdatedState(selectedChord)
-    val latestStyle by rememberUpdatedState(autoStyle)
-    val latestBpm by rememberUpdatedState(bpm)
-    val latestPartIndex by rememberUpdatedState(selectedPartIndex)
-    val latestStepIndex by rememberUpdatedState(safeStepIndex)
-
-    // オート演奏ループ
-    LaunchedEffect(isAutoPlaying) {
-        if (!isAutoPlaying) return@LaunchedEffect
-
-        // ストローク（ダウン／アップ）をわずかな時間差で鳴らす補助関数
-        suspend fun playStrum(chord: GuitarChord, down: Boolean, volume: Float) {
-            val order = if (down) (0..5) else (5 downTo 0)
-            for (s in order) {
-                val fret = chord.frets[s]
-                if (fret >= 0) {
-                    onPluckString(s, fret, volume)
-                    highlightedIndex = s
-                    delay(18L)
-                }
-            }
-        }
-
-        while (isAutoPlaying) {
-            val partIdx = latestPartIndex
-            val stepIdx = latestStepIndex
-            val part = SONG_PARTS[partIdx]
-            val chord = part.chords[stepIdx.coerceIn(0, part.chords.lastIndex)]
-            val eighthMs = (60_000L / latestBpm.coerceIn(50, 180)) / 2L
-
-            if (latestStyle == AutoStyle.ARPEGGIO) {
-                // アルペジオ（1小節＝8分音符×8回：ベース音 → 高音弦へ美しく分散）
-                val bass = chord.frets.indexOfFirst { it >= 0 }.coerceAtLeast(0)
-                val pattern = listOf(bass, 3, 4, 3, 5, 4, 3, 4)
-                for (targetString in pattern) {
-                    if (!isAutoPlaying) break
-                    val fret = chord.frets[targetString]
-                    val sIdx = if (fret >= 0) targetString else bass
-                    val validFret = chord.frets[sIdx]
-                    if (validFret >= 0) {
-                        val vol = if (sIdx == bass) 1.0f else 0.82f
-                        onPluckString(sIdx, validFret, vol)
-                        highlightedIndex = sIdx
-                    }
-                    delay(eighthMs)
-                }
-            } else {
-                // ストローク（定番8ビート：D - D U - U D U）
-                // true=ダウン, false=アップ, null=空振り（休符）
-                val pattern: List<Boolean?> = listOf(true, null, true, false, null, false, true, false)
-                for (dir in pattern) {
-                    if (!isAutoPlaying) break
-                    val startMs = System.currentTimeMillis()
-                    if (dir != null) {
-                        playStrum(chord, down = dir, volume = if (dir) 0.95f else 0.72f)
-                    }
-                    val elapsed = System.currentTimeMillis() - startMs
-                    val remain = (eighthMs - elapsed).coerceAtLeast(10L)
-                    delay(remain)
-                }
-            }
-
-            if (!isAutoPlaying) break
-
-            // 次のコードへ進む（イントロ→Aメロ→Bメロ→サビと自動でつながる）
-            if (stepIdx + 1 < part.chords.size) {
-                selectedStepIndex = stepIdx + 1
-            } else {
-                if (partIdx < 3) {
-                    // My Songの次のパートへ自動移行
-                    selectedPartIndex = partIdx + 1
-                    selectedStepIndex = 0
-                } else if (partIdx == 3) {
-                    // サビが終わったらイントロに戻る
-                    selectedPartIndex = 0
-                    selectedStepIndex = 0
-                } else {
-                    // 「基本」タブはそのままループ
-                    selectedStepIndex = 0
-                }
-            }
-        }
-    }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF3E2723))
     ) {
-        // 左側：パート切替＆オート演奏＆コード進行パネル
+        // 左側：パート切替＆コード進行パネル
         Column(
             modifier = Modifier
-                .width(248.dp)
+                .width(232.dp)
                 .fillMaxHeight()
                 .background(Color(0xFF24140E))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // 1. パート選択タブ（横スクロール対応）
             Row(
@@ -286,7 +193,7 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                                 selectedStepIndex = 0
                                 highlightedIndex = -1
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = part.title,
@@ -298,81 +205,7 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                 }
             }
 
-            // 2. オート演奏コントロール行（再生/停止・奏法切替・BPM調整）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                // オート再生／停止ボタン
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isAutoPlaying) Color(0xFFC62828) else Color(0xFF1565C0))
-                        .clickable { isAutoPlaying = !isAutoPlaying }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (isAutoPlaying) "■ 停止" else "▶ オート",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // アルペジオ／ストローク切替ボタン
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF4E342E))
-                        .border(1.dp, Color(0xFF8D6E63), RoundedCornerShape(6.dp))
-                        .clickable {
-                            autoStyle = if (autoStyle == AutoStyle.ARPEGGIO) {
-                                AutoStyle.STRUM
-                            } else {
-                                AutoStyle.ARPEGGIO
-                            }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = autoStyle.label,
-                        color = Color(0xFFFFE082),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // BPM調整（- / 数値 / +）
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF3E2723))
-                        .clickable { bpm = (bpm - 4).coerceAtLeast(60) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Text("-", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    text = "$bpm",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF3E2723))
-                        .clickable { bpm = (bpm + 4).coerceAtMost(150) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Text("+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // 3. 現在のコード表示 ＋ 手動「次へ ▶」ボタン
+            // 2. 現在のコード表示 ＋ 「次へ ▶」ボタン
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -389,43 +222,43 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF2E7D32))
                         .clickable {
                             selectedStepIndex = (safeStepIndex + 1) % currentPart.chords.size
                             highlightedIndex = -1
                         }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = "次へ ▶",
                         color = Color.White,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            // 4. コード進行ボタン一覧（2列・縦スクロール対応）
+            // 3. コード進行ボタン一覧（2列・縦スクロール対応）
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val indexedChords = currentPart.chords.mapIndexed { i, c -> i to c }
                 indexedChords.chunked(2).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         rowItems.forEach { (stepIdx, chord) ->
                             val isSelected = stepIdx == safeStepIndex
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp)
+                                    .height(44.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         if (isSelected) Color(0xFFFFB300) else Color(0xFF4E342E)
@@ -445,13 +278,14 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                                 Text(
                                     text = "${stepIdx + 1}. ${chord.name}",
                                     color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
-                                    fontSize = if (chord.name.length >= 7) 11.sp else 12.sp,
+                                    fontSize = if (chord.name.length >= 7) 11.sp else 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+                        // 奇数個の最後の行を左寄せに整える
                         if (rowItems.size == 1) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
@@ -492,7 +326,7 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                                         if (isTapped || isCrossed) {
                                             val fret = currentChord.frets[i]
                                             if (fret >= 0) {
-                                                onPluckString(i, fret, 1.0f)
+                                                onPluckString(i, fret)
                                                 highlightedIndex = i
                                             }
                                         }
@@ -582,18 +416,17 @@ class GuitarSoundEngine(context: Context) {
         }
     }
 
-    fun playString(index: Int, fret: Int, volume: Float = 1.0f) {
+    fun playString(index: Int, fret: Int) {
         if (index !in 0..5 || fret < 0) return
         val soundId = soundIds[index]
         if (soundId == 0) return
 
         val rate = 2.0.pow(fret / 12.0).toFloat().coerceIn(0.5f, 2.0f)
-        val vol = volume.coerceIn(0.1f, 1.0f)
 
         if (activeStreams[index] != 0) {
             soundPool.stop(activeStreams[index])
         }
-        activeStreams[index] = soundPool.play(soundId, vol, vol, 1, 0, rate)
+        activeStreams[index] = soundPool.play(soundId, 1f, 1f, 1, 0, rate)
     }
 
     fun release() {
