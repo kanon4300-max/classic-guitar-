@@ -10,8 +10,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -43,15 +47,66 @@ data class GuitarChord(
     val frets: List<Int>
 )
 
-val CHORDS = listOf(
-    GuitarChord("Open", listOf(0, 0, 0, 0, 0, 0)),
-    GuitarChord("C",    listOf(-1, 3, 2, 0, 1, 0)),
-    GuitarChord("G",    listOf(3, 2, 0, 0, 0, 3)),
-    GuitarChord("Am",   listOf(-1, 0, 2, 2, 1, 0)),
-    GuitarChord("F",    listOf(1, 3, 3, 2, 1, 1)),
-    GuitarChord("Dm",   listOf(-1, -1, 0, 2, 3, 1)),
-    GuitarChord("Em",   listOf(0, 2, 2, 0, 0, 0)),
-    GuitarChord("D",    listOf(-1, -1, 0, 2, 3, 2))
+data class SongPart(
+    val title: String,
+    val chords: List<GuitarChord>
+)
+
+// コード辞書（オープン弦を活かした響きの良いボイシング）
+val CHORD_LIB = mapOf(
+    "Open"      to GuitarChord("Open",      listOf(0, 0, 0, 0, 0, 0)),
+    "C"         to GuitarChord("C",         listOf(-1, 3, 2, 0, 1, 0)),
+    "G"         to GuitarChord("G",         listOf(3, 2, 0, 0, 0, 3)),
+    "G6"        to GuitarChord("G6",        listOf(3, 2, 0, 0, 0, 0)),
+    "G7"        to GuitarChord("G7",        listOf(3, 2, 0, 0, 0, 1)),
+    "Gsus4"     to GuitarChord("Gsus4",     listOf(3, 3, 0, 0, 1, 3)),
+    "G7sus4"    to GuitarChord("G7sus4",    listOf(3, 3, 0, 0, 1, 1)),
+    "Am"        to GuitarChord("Am",        listOf(-1, 0, 2, 2, 1, 0)),
+    "Am7"       to GuitarChord("Am7",       listOf(-1, 0, 2, 0, 1, 0)),
+    "Asus4"     to GuitarChord("Asus4",     listOf(-1, 0, 2, 2, 3, 0)),
+    "Aadd9"     to GuitarChord("Aadd9",     listOf(-1, 0, 2, 4, 2, 0)),
+    "Amadd9"    to GuitarChord("Amadd9",    listOf(-1, 0, 2, 4, 1, 0)),
+    "Em"        to GuitarChord("Em",        listOf(0, 2, 2, 0, 0, 0)),
+    "Em7"       to GuitarChord("Em7",       listOf(0, 2, 2, 0, 3, 0)),
+    "Em7/A"     to GuitarChord("Em7/A",     listOf(-1, 0, 2, 0, 0, 0)),
+    "Em7/Fmaj7" to GuitarChord("Em7/Fmaj7", listOf(1, 3, 2, 0, 3, 0)),
+    "F"         to GuitarChord("F",         listOf(1, 3, 3, 2, 1, 1)),
+    "Fmaj7"     to GuitarChord("Fmaj7",     listOf(1, 3, 3, 2, 1, 0)),
+    "Fsus4"     to GuitarChord("Fsus4",     listOf(1, 3, 3, 3, 1, 1)),
+    "D"         to GuitarChord("D",         listOf(-1, -1, 0, 2, 3, 2)),
+    "Dm"        to GuitarChord("Dm",        listOf(-1, -1, 0, 2, 3, 1)),
+    "Dadd9"     to GuitarChord("Dadd9",     listOf(-1, 5, 4, 2, 3, 0)),
+    "D#"        to GuitarChord("D#",        listOf(-1, -1, 1, 3, 4, 3))
+)
+
+private fun chordsOf(vararg names: String): List<GuitarChord> =
+    names.map { CHORD_LIB.getValue(it) }
+
+// パート別の進行リスト（My Song ＋ 基本）
+val SONG_PARTS = listOf(
+    SongPart(
+        "イントロ",
+        chordsOf("Am", "Asus4", "Aadd9", "Em", "Am7", "G7", "Fmaj7", "Gsus4", "G6")
+    ),
+    SongPart(
+        "Aメロ",
+        chordsOf("Am7", "Em", "Am7", "G7", "Fmaj7", "G6", "Em7", "Amadd9", "G")
+    ),
+    SongPart(
+        "Bメロ",
+        chordsOf("C", "Dadd9", "C", "Em7/A", "Fmaj7", "G7sus4", "Am7", "Dadd9", "C", "D#")
+    ),
+    SongPart(
+        "サビ",
+        chordsOf(
+            "G", "Fmaj7", "Em7", "Dadd9", "C", "D", "G", "Fsus4", "F",
+            "G", "F", "Em7", "Dadd9", "C", "Dadd9", "Em7/Fmaj7", "G6"
+        )
+    ),
+    SongPart(
+        "基本",
+        chordsOf("Open", "C", "G", "Am", "F", "Dm", "Em", "D")
+    )
 )
 
 class MainActivity : ComponentActivity() {
@@ -96,8 +151,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun GuitarScreen(onPluckString: (Int, Int) -> Unit) {
     val stringWidths = listOf(10f, 8.5f, 7f, 5.5f, 4.5f, 3.5f)
-    var selectedChord by remember { mutableStateOf(CHORDS[1]) } // 初期コード: C
+    var selectedPartIndex by remember { mutableIntStateOf(0) } // 初期: イントロ
+    var selectedStepIndex by remember { mutableIntStateOf(0) }
     var highlightedIndex by remember { mutableIntStateOf(-1) }
+
+    val currentPart = SONG_PARTS[selectedPartIndex]
+    val safeStepIndex = selectedStepIndex.coerceIn(0, currentPart.chords.lastIndex)
+    val selectedChord = currentPart.chords[safeStepIndex]
 
     val currentChord by rememberUpdatedState(selectedChord)
 
@@ -106,57 +166,128 @@ fun GuitarScreen(onPluckString: (Int, Int) -> Unit) {
             .fillMaxSize()
             .background(Color(0xFF3E2723))
     ) {
-        // 左側：コード選択パネル
+        // 左側：パート切替＆コード進行パネル
         Column(
             modifier = Modifier
-                .width(176.dp)
+                .width(232.dp)
                 .fillMaxHeight()
                 .background(Color(0xFF24140E))
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "CHORD: ${selectedChord.name}",
-                color = Color(0xFFFFD54F),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
+            // 1. パート選択タブ（横スクロール対応）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SONG_PARTS.forEachIndexed { idx, part ->
+                    val isSelected = idx == selectedPartIndex
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSelected) Color(0xFFFFB300) else Color(0xFF3E2723))
+                            .clickable {
+                                selectedPartIndex = idx
+                                selectedStepIndex = 0
+                                highlightedIndex = -1
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = part.title,
+                            color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
 
-            CHORDS.chunked(2).forEach { rowChords ->
-                Row(
+            // 2. 現在のコード表示 ＋ 「次へ ▶」ボタン
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${safeStepIndex + 1}/${currentPart.chords.size}  ${selectedChord.name}",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF2E7D32))
+                        .clickable {
+                            selectedStepIndex = (safeStepIndex + 1) % currentPart.chords.size
+                            highlightedIndex = -1
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    rowChords.forEach { chord ->
-                        val isSelected = chord == selectedChord
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) Color(0xFFFFB300) else Color(0xFF4E342E)
+                    Text(
+                        text = "次へ ▶",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // 3. コード進行ボタン一覧（2列・縦スクロール対応）
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val indexedChords = currentPart.chords.mapIndexed { i, c -> i to c }
+                indexedChords.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowItems.forEach { (stepIdx, chord) ->
+                            val isSelected = stepIdx == safeStepIndex
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isSelected) Color(0xFFFFB300) else Color(0xFF4E342E)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) Color(0xFFFFF8E1) else Color(0xFF6D4C41),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        selectedStepIndex = stepIdx
+                                        highlightedIndex = -1
+                                    }
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${stepIdx + 1}. ${chord.name}",
+                                    color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
+                                    fontSize = if (chord.name.length >= 7) 11.sp else 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) Color(0xFFFFF8E1) else Color(0xFF6D4C41),
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    selectedChord = chord
-                                    highlightedIndex = -1
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = chord.name,
-                                color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            }
+                        }
+                        // 奇数個の最後の行を左寄せに整える
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -271,7 +402,6 @@ class GuitarSoundEngine(context: Context) {
             .build()
 
         frequencies.forEachIndexed { index, freq ->
-            // 新バージョン用にファイル名を v2 に変更して再生成させる
             val wavFile = File(context.cacheDir, "string_v2_$index.wav")
             if (!wavFile.exists()) {
                 generateClassicalGuitarWav(
@@ -315,7 +445,6 @@ class GuitarSoundEngine(context: Context) {
         val durationSec = 3.0
         val totalSamples = (sampleRate * durationSec).toInt()
 
-        // 1. 分数遅延用の正確な周期計算（音程ズレを防ぐ）
         val exactPeriod = sampleRate / freq - 0.5
         val delayLen = exactPeriod.toInt().coerceAtLeast(2)
         val frac = exactPeriod - delayLen
@@ -323,7 +452,6 @@ class GuitarSoundEngine(context: Context) {
         val rng = Random(seed)
         val rawNoise = DoubleArray(delayLen + 1) { rng.nextDouble(-1.0, 1.0) }
 
-        // 2. 指弾きの柔らかい立ち上がり（初期ノイズを2回ローパスで丸める）
         val smoothNoise = DoubleArray(rawNoise.size)
         var lpState = 0.0
         for (pass in 0 until 2) {
@@ -335,7 +463,6 @@ class GuitarSoundEngine(context: Context) {
             }
         }
 
-        // 3. ピッキング位置（弦の約1/5の位置で弾いた倍音特性をコムフィルタで再現）
         val pluckOffset = (delayLen * 0.21).toInt().coerceAtLeast(1)
         val ringBuffer = DoubleArray(delayLen + 1)
         for (i in ringBuffer.indices) {
@@ -343,11 +470,9 @@ class GuitarSoundEngine(context: Context) {
             ringBuffer[i] = smoothNoise[i] - 0.72 * delayed
         }
 
-        // 直流成分（DCオフセット）を除去
         val mean = ringBuffer.average()
         for (i in ringBuffer.indices) ringBuffer[i] -= mean
 
-        // 4. 弦の振動をシミュレート
         val rawOut = DoubleArray(totalSamples)
         val bufSize = ringBuffer.size
         var writePtr = 0
@@ -357,10 +482,7 @@ class GuitarSoundEngine(context: Context) {
             val readIdx0 = (writePtr - delayLen + bufSize) % bufSize
             val readIdx1 = (readIdx0 - 1 + bufSize) % bufSize
 
-            // 線形補間で正確な音程を作る
             val delayedSample = ringBuffer[readIdx0] * (1.0 - frac) + ringBuffer[readIdx1] * frac
-
-            // ナイロン弦らしい減衰付きローパスフィルタ
             val filtered = decay * (0.5 * delayedSample + 0.5 * prevSample)
             prevSample = delayedSample
 
@@ -369,13 +491,12 @@ class GuitarSoundEngine(context: Context) {
             writePtr = (writePtr + 1) % bufSize
         }
 
-        // 5. クラシックギターの木製ボディ共鳴（空気共鳴 105Hz ＋ トップ板共鳴 220Hz）
         val bodyAir = BiquadBandPass(sampleRate.toDouble(), 105.0, 2.8)
         val bodyTop = BiquadBandPass(sampleRate.toDouble(), 220.0, 3.2)
 
         val finalFloat = DoubleArray(totalSamples)
         var maxPeak = 0.0001
-        val attackSamples = (sampleRate * 0.002).toInt() // 2msの極短フェードインでクリック音防止
+        val attackSamples = (sampleRate * 0.002).toInt()
         val releaseStart = (totalSamples * 0.85).toInt()
 
         for (i in 0 until totalSamples) {
@@ -383,7 +504,6 @@ class GuitarSoundEngine(context: Context) {
             val body = bodyAir.process(s) * 0.42 + bodyTop.process(s) * 0.30
             var mixed = s * 0.78 + body
 
-            // アタック＆末尾フェードアウト
             if (i < attackSamples) {
                 mixed *= i.toDouble() / attackSamples
             } else if (i > releaseStart) {
@@ -396,7 +516,6 @@ class GuitarSoundEngine(context: Context) {
             if (absVal > maxPeak) maxPeak = absVal
         }
 
-        // 6. 音量を適正レベルにノーマライズして16bit PCMへ変換
         val gain = 27000.0 / maxPeak
         val pcmData = ShortArray(totalSamples) { i ->
             (finalFloat[i] * gain).toInt()
@@ -434,7 +553,6 @@ class GuitarSoundEngine(context: Context) {
     }
 }
 
-// 木製ボディの共鳴を再現する簡易バンドパスフィルタ
 private class BiquadBandPass(sampleRate: Double, centerFreq: Double, q: Double) {
     private val b0: Double
     private val b1: Double = 0.0
