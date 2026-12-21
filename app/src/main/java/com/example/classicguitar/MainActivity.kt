@@ -190,10 +190,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
-    val stringWidths = listOf(10f, 8.5f, 7f, 5.5f, 4.5f, 3.5f)
     var selectedPartIndex by remember { mutableIntStateOf(0) } // 初期: イントロ
     var selectedStepIndex by remember { mutableIntStateOf(0) }
     var highlightedIndex by remember { mutableIntStateOf(-1) }
+
+    // コードパネルを左側に置くか（true: 左、false: 右）
+    var isChordOnLeft by remember { mutableStateOf(true) }
 
     // オート演奏用の状態（原曲に近い BPM 76・原曲オートを初期値に）
     var isAutoPlaying by remember { mutableStateOf(false) }
@@ -205,7 +207,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
     val selectedStep = currentPart.steps[safeStepIndex]
     val selectedChord = selectedStep.chord
 
-    val currentChord by rememberUpdatedState(selectedChord)
     val latestStyle by rememberUpdatedState(autoStyle)
     val latestBpm by rememberUpdatedState(bpm)
     val latestPartIndex by rememberUpdatedState(selectedPartIndex)
@@ -215,7 +216,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
     LaunchedEffect(isAutoPlaying) {
         if (!isAutoPlaying) return@LaunchedEffect
 
-        // ストローク（ダウン／アップ・弦間の時間差 spreadMs を指定可能）
         suspend fun playStrum(
             chord: GuitarChord,
             down: Boolean,
@@ -233,7 +233,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
             }
         }
 
-        // 指定した8分音符パターンのストロークを実行する補助関数
         suspend fun runStrumPattern(
             chord: GuitarChord,
             pattern: List<Boolean?>,
@@ -272,7 +271,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                     val isLastOfPart = (stepIdx == part.steps.lastIndex)
                     when (part.dynamic) {
                         PartDynamic.INTRO -> {
-                            // イントロ：ゆったりしたバラードストローク（余韻長め）
                             val pat = if (eighthCount <= 4) {
                                 listOf(true, null, true, false)
                             } else {
@@ -281,7 +279,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                             runStrumPattern(chord, pat, eighthMs, downVol = 0.85f, upVol = 0.62f, spreadMs = 26L)
                         }
                         PartDynamic.VERSE -> {
-                            // Aメロ：歌を支える優しいソフトストローク
                             val pat = if (eighthCount <= 4) {
                                 listOf(true, null, true, null)
                             } else {
@@ -290,7 +287,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                             runStrumPattern(chord, pat, eighthMs, downVol = 0.74f, upVol = 0.55f, spreadMs = 22L)
                         }
                         PartDynamic.BRIDGE -> {
-                            // Bメロ：サビに向かってクレッシェンド（最後は8分ダウン連打）
                             if (isLastOfPart) {
                                 for (i in 0 until eighthCount) {
                                     if (!isAutoPlaying) break
@@ -310,7 +306,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
                             }
                         }
                         PartDynamic.CHORUS -> {
-                            // サビ：力強いストローク。最後は「ありがとう」の余韻で1回長く伸ばす
                             if (isLastOfPart) {
                                 val startMs = System.currentTimeMillis()
                                 playStrum(chord, down = true, volume = 0.96f, spreadMs = 34L)
@@ -362,7 +357,6 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
 
             if (!isAutoPlaying) break
 
-            // 次のコードへ進む（イントロ→Aメロ→Bメロ→サビと自動でつながる）
             if (stepIdx + 1 < part.steps.size) {
                 selectedStepIndex = stepIdx + 1
             } else {
@@ -384,280 +378,395 @@ fun GuitarScreen(onPluckString: (Int, Int, Float) -> Unit) {
             .fillMaxSize()
             .background(Color(0xFF3E2723))
     ) {
-        // 左側：パート切替＆オート演奏＆コード進行パネル
-        Column(
-            modifier = Modifier
-                .width(256.dp)
-                .fillMaxHeight()
-                .background(Color(0xFF24140E))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            // 1. パート選択タブ（横スクロール対応）
-            Row(
+        if (isChordOnLeft) {
+            ChordControlPanel(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                SONG_PARTS.forEachIndexed { idx, part ->
-                    val isSelected = idx == selectedPartIndex
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) Color(0xFFFFB300) else Color(0xFF3E2723))
-                            .clickable {
-                                selectedPartIndex = idx
-                                selectedStepIndex = 0
-                                highlightedIndex = -1
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = part.title,
-                            color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    .width(256.dp)
+                    .fillMaxHeight(),
+                selectedPartIndex = selectedPartIndex,
+                safeStepIndex = safeStepIndex,
+                currentPart = currentPart,
+                selectedChord = selectedChord,
+                isAutoPlaying = isAutoPlaying,
+                autoStyle = autoStyle,
+                bpm = bpm,
+                onSelectPart = { idx ->
+                    selectedPartIndex = idx
+                    selectedStepIndex = 0
+                    highlightedIndex = -1
+                },
+                onToggleAutoPlay = { isAutoPlaying = !isAutoPlaying },
+                onCycleStyle = {
+                    val values = AutoStyle.entries
+                    autoStyle = values[(values.indexOf(autoStyle) + 1) % values.size]
+                },
+                onChangeBpm = { delta -> bpm = (bpm + delta).coerceIn(56, 140) },
+                onSwapSide = { isChordOnLeft = !isChordOnLeft },
+                onNextStep = {
+                    selectedStepIndex = (safeStepIndex + 1) % currentPart.steps.size
+                    highlightedIndex = -1
+                },
+                onSelectStep = { stepIdx ->
+                    selectedStepIndex = stepIdx
+                    highlightedIndex = -1
                 }
-            }
-
-            // 2. オート演奏コントロール行（再生/停止・奏法切替・BPM調整）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isAutoPlaying) Color(0xFFC62828) else Color(0xFF1565C0))
-                        .clickable { isAutoPlaying = !isAutoPlaying }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (isAutoPlaying) "■ 停止" else "▶ オート",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // 原曲オート → アルペジオ → ストローク の順に切替
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF4E342E))
-                        .border(1.dp, Color(0xFF8D6E63), RoundedCornerShape(6.dp))
-                        .clickable {
-                            val values = AutoStyle.entries
-                            autoStyle = values[(values.indexOf(autoStyle) + 1) % values.size]
-                        }
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = autoStyle.label,
-                        color = Color(0xFFFFE082),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // BPM調整（- / 数値 / +）
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF3E2723))
-                        .clickable { bpm = (bpm - 2).coerceAtLeast(56) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Text("-", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    text = "$bpm",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF3E2723))
-                        .clickable { bpm = (bpm + 2).coerceAtMost(140) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Text("+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // 3. 現在のコード表示 ＋ 手動「次へ ▶」ボタン
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${safeStepIndex + 1}/${currentPart.steps.size}  ${selectedChord.name}",
-                    color = Color(0xFFFFD54F),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF2E7D32))
-                        .clickable {
-                            selectedStepIndex = (safeStepIndex + 1) % currentPart.steps.size
-                            highlightedIndex = -1
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "次へ ▶",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // 4. コード進行ボタン一覧（2列・縦スクロール対応）
-            Column(
+            )
+            GuitarStringsArea(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                val indexedSteps = currentPart.steps.mapIndexed { i, s -> i to s }
-                indexedSteps.chunked(2).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        rowItems.forEach { (stepIdx, item) ->
-                            val isSelected = stepIdx == safeStepIndex
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isSelected) Color(0xFFFFB300) else Color(0xFF4E342E)
-                                    )
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) Color(0xFFFFF8E1) else Color(0xFF6D4C41),
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable {
-                                        selectedStepIndex = stepIdx
-                                        highlightedIndex = -1
-                                    }
-                                    .padding(horizontal = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${stepIdx + 1}. ${item.chord.name}",
-                                    color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
-                                    fontSize = if (item.chord.name.length >= 7) 11.sp else 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (rowItems.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
+                    .fillMaxHeight(),
+                selectedChord = selectedChord,
+                highlightedIndex = highlightedIndex,
+                isChordOnLeft = isChordOnLeft,
+                onPluckString = { index, fret ->
+                    onPluckString(index, fret, 1.0f)
+                    highlightedIndex = index
+                }
+            )
+        } else {
+            GuitarStringsArea(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                selectedChord = selectedChord,
+                highlightedIndex = highlightedIndex,
+                isChordOnLeft = isChordOnLeft,
+                onPluckString = { index, fret ->
+                    onPluckString(index, fret, 1.0f)
+                    highlightedIndex = index
+                }
+            )
+            ChordControlPanel(
+                modifier = Modifier
+                    .width(256.dp)
+                    .fillMaxHeight(),
+                selectedPartIndex = selectedPartIndex,
+                safeStepIndex = safeStepIndex,
+                currentPart = currentPart,
+                selectedChord = selectedChord,
+                isAutoPlaying = isAutoPlaying,
+                autoStyle = autoStyle,
+                bpm = bpm,
+                onSelectPart = { idx ->
+                    selectedPartIndex = idx
+                    selectedStepIndex = 0
+                    highlightedIndex = -1
+                },
+                onToggleAutoPlay = { isAutoPlaying = !isAutoPlaying },
+                onCycleStyle = {
+                    val values = AutoStyle.entries
+                    autoStyle = values[(values.indexOf(autoStyle) + 1) % values.size]
+                },
+                onChangeBpm = { delta -> bpm = (bpm + delta).coerceIn(56, 140) },
+                onSwapSide = { isChordOnLeft = !isChordOnLeft },
+                onNextStep = {
+                    selectedStepIndex = (safeStepIndex + 1) % currentPart.steps.size
+                    highlightedIndex = -1
+                },
+                onSelectStep = { stepIdx ->
+                    selectedStepIndex = stepIdx
+                    highlightedIndex = -1
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun ChordControlPanel(
+    modifier: Modifier,
+    selectedPartIndex: Int,
+    safeStepIndex: Int,
+    currentPart: SongPart,
+    selectedChord: GuitarChord,
+    isAutoPlaying: Boolean,
+    autoStyle: AutoStyle,
+    bpm: Int,
+    onSelectPart: (Int) -> Unit,
+    onToggleAutoPlay: () -> Unit,
+    onCycleStyle: () -> Unit,
+    onChangeBpm: (Int) -> Unit,
+    onSwapSide: () -> Unit,
+    onNextStep: () -> Unit,
+    onSelectStep: (Int) -> Unit
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xFF24140E))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // 1. パート選択タブ（横スクロール対応）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SONG_PARTS.forEachIndexed { idx, part ->
+                val isSelected = idx == selectedPartIndex
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isSelected) Color(0xFFFFB300) else Color(0xFF3E2723))
+                        .clickable { onSelectPart(idx) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = part.title,
+                        color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        // 右側：ギター弦エリア
-        Box(
+        // 2. オート演奏コントロール行（再生/停止・奏法切替・BPM調整）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isAutoPlaying) Color(0xFFC62828) else Color(0xFF1565C0))
+                    .clickable { onToggleAutoPlay() }
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (isAutoPlaying) "■ 停止" else "▶ オート",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF4E342E))
+                    .border(1.dp, Color(0xFF8D6E63), RoundedCornerShape(6.dp))
+                    .clickable { onCycleStyle() }
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = autoStyle.label,
+                    color = Color(0xFFFFE082),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFF3E2723))
+                    .clickable { onChangeBpm(-2) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text("-", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = "$bpm",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFF3E2723))
+                    .clickable { onChangeBpm(2) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text("+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // 3. 現在のコード表示 ＋ 左右入替ボタン ＋ 手動「次へ ▶」ボタン
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "${safeStepIndex + 1}/${currentPart.steps.size} ${selectedChord.name}",
+                color = Color(0xFFFFD54F),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF5D4037))
+                    .border(1.dp, Color(0xFFA1887F), RoundedCornerShape(6.dp))
+                    .clickable { onSwapSide() }
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "⇄ 左右",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF2E7D32))
+                    .clickable { onNextStep() }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "次へ ▶",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // 4. コード進行ボタン一覧（2列・縦スクロール対応）
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val spacing = size.height / 7f
+            val indexedSteps = currentPart.steps.mapIndexed { i, s -> i to s }
+            indexedSteps.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    rowItems.forEach { (stepIdx, item) ->
+                        val isSelected = stepIdx == safeStepIndex
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isSelected) Color(0xFFFFB300) else Color(0xFF4E342E)
+                                )
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) Color(0xFFFFF8E1) else Color(0xFF6D4C41),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { onSelectStep(stepIdx) }
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${stepIdx + 1}. ${item.chord.name}",
+                                color = if (isSelected) Color(0xFF1A0F0A) else Color.White,
+                                fontSize = if (item.chord.name.length >= 7) 11.sp else 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
 
-                                event.changes.forEach { change ->
-                                    val currY = change.position.y
-                                    val prevY = change.previousPosition.y
+@Composable
+fun GuitarStringsArea(
+    modifier: Modifier,
+    selectedChord: GuitarChord,
+    highlightedIndex: Int,
+    isChordOnLeft: Boolean,
+    onPluckString: (Int, Int) -> Unit
+) {
+    val stringWidths = listOf(10f, 8.5f, 7f, 5.5f, 4.5f, 3.5f)
+    val currentChord by rememberUpdatedState(selectedChord)
 
-                                    for (i in 0 until 6) {
-                                        val stringY = spacing * (i + 1)
+    Box(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val spacing = size.height / 7f
 
-                                        val isTapped = change.pressed && !change.previousPressed &&
-                                            abs(currY - stringY) < spacing * 0.45f
+                            event.changes.forEach { change ->
+                                val currY = change.position.y
+                                val prevY = change.previousPosition.y
 
-                                        val isCrossed = change.pressed && change.previousPressed &&
-                                            ((prevY < stringY && currY >= stringY) ||
-                                             (prevY > stringY && currY <= stringY))
+                                for (i in 0 until 6) {
+                                    val stringY = spacing * (i + 1)
 
-                                        if (isTapped || isCrossed) {
-                                            val fret = currentChord.frets[i]
-                                            if (fret >= 0) {
-                                                onPluckString(i, fret, 1.0f)
-                                                highlightedIndex = i
-                                            }
+                                    val isTapped = change.pressed && !change.previousPressed &&
+                                        abs(currY - stringY) < spacing * 0.45f
+
+                                    val isCrossed = change.pressed && change.previousPressed &&
+                                        ((prevY < stringY && currY >= stringY) ||
+                                         (prevY > stringY && currY <= stringY))
+
+                                    if (isTapped || isCrossed) {
+                                        val fret = currentChord.frets[i]
+                                        if (fret >= 0) {
+                                            onPluckString(i, fret)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-            ) {
-                val spacing = size.height / 7f
-
-                // サウンドホールと装飾リング
-                val holeCenter = Offset(size.width * 0.52f, size.height / 2f)
-                val holeRadius = size.height * 0.36f
-                drawCircle(
-                    color = Color(0xFF8D6E63),
-                    radius = holeRadius + 10f,
-                    center = holeCenter
-                )
-                drawCircle(
-                    color = Color(0xFF1A0F0A),
-                    radius = holeRadius,
-                    center = holeCenter
-                )
-
-                // 6本の弦を描画
-                for (i in 0 until 6) {
-                    val y = spacing * (i + 1)
-                    val isMuted = selectedChord.frets[i] < 0
-                    val baseColor = if (i < 3) Color(0xFFD7B899) else Color(0xFFF5F5F5)
-
-                    val color = when {
-                        isMuted -> baseColor.copy(alpha = 0.22f)
-                        highlightedIndex == i -> Color(0xFFFFD54F)
-                        else -> baseColor
-                    }
-
-                    drawLine(
-                        color = color,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = stringWidths[i]
-                    )
                 }
+        ) {
+            val spacing = size.height / 7f
+
+            // サウンドホールと装飾リング（左右配置に合わせて少しオフセット）
+            val holeXRatio = if (isChordOnLeft) 0.52f else 0.48f
+            val holeCenter = Offset(size.width * holeXRatio, size.height / 2f)
+            val holeRadius = size.height * 0.36f
+            drawCircle(
+                color = Color(0xFF8D6E63),
+                radius = holeRadius + 10f,
+                center = holeCenter
+            )
+            drawCircle(
+                color = Color(0xFF1A0F0A),
+                radius = holeRadius,
+                center = holeCenter
+            )
+
+            // 6本の弦を描画
+            for (i in 0 until 6) {
+                val y = spacing * (i + 1)
+                val isMuted = selectedChord.frets[i] < 0
+                val baseColor = if (i < 3) Color(0xFFD7B899) else Color(0xFFF5F5F5)
+
+                val color = when {
+                    isMuted -> baseColor.copy(alpha = 0.22f)
+                    highlightedIndex == i -> Color(0xFFFFD54F)
+                    else -> baseColor
+                }
+
+                drawLine(
+                    color = color,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = stringWidths[i]
+                )
             }
         }
     }
